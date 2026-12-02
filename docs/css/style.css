@@ -168,7 +168,8 @@ body.studying .sidebar, body.studying .menu-btn { display: none; } body.studying
 .flip { perspective: 1400px; height: 360px; cursor: pointer; outline-offset: 4px; }
 .flip-inner { position: relative; width: 100%; height: 100%; transition: transform .45s cubic-bezier(.4,.2,.2,1); transform-style: preserve-3d; }
 .flip.flipped .flip-inner { transform: rotateY(180deg); }
-.face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; overflow-y: auto; }
+.face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow); display: flex; justify-content: center; padding: 24px; text-align: center; overflow-y: auto; }
+.face > * { margin-block: auto; }
 .face.back { transform: rotateY(180deg); }
 .term-block { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
 .term-line { display: flex; align-items: center; gap: 8px; } .term-text { font-size: 32px; font-weight: 650; overflow-wrap: anywhere; }
