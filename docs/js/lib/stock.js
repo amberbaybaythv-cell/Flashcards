@@ -58,25 +58,17 @@ async function fileCredit(file) {
 
 /* ---------- Подбор запроса по карточке ---------- */
 const tidy = (s) => String(s).replace(/\(.*?\)/g, ' ').replace(/^(to|a|an|the)\s+/i, '').replace(/\s+/g, ' ').trim();
-const isShort = (s) => s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 3;
 
-/**
- * Если определение короткое (перевод в одно-два слова), ищем по нему в Википедии на его языке:
- * так «apple — яблоко» находит статью про фрукт, а не про компанию.
- */
 export function buildQueries(card, mod) {
-  const list = [];
-  const def = tidy(card.definition.split(/[\/;,]/)[0]);
   const term = tidy(card.term);
-  if (isShort(def)) list.push({ lang: mod.def_lang, q: def });
-  if (term && !list.some((x) => x.lang === mod.term_lang && x.q.toLowerCase() === term.toLowerCase())) list.push({ lang: mod.term_lang, q: term });
-  const commons = mod.term_lang === 'en' ? term : mod.def_lang === 'en' && isShort(def) ? def : term;
-  return { wiki: list, commons };
+  return { wiki: term ? [{ lang: mod.term_lang, q: term }] : [], commons: term };
 }
 
 /** Кандидаты для выбора. Сначала фото из статей с точным названием, потом остальные статьи, потом Commons. */
 export async function searchStock(card, mod, { query, lang } = {}) {
   const plan = query ? { wiki: [{ lang: lang || mod.term_lang, q: query }], commons: query } : buildQueries(card, mod);
+  if (!plan.commons) return [];
+
   const out = [], seen = new Set(), errors = [];
   const add = (c) => { if (!seen.has(c.id)) { seen.add(c.id); out.push(c); } };
   for (const { lang: l, q } of plan.wiki) {
