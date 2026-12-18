@@ -123,7 +123,7 @@ function scoped(scope, id, block) {
   }
   const all = [...C.values()].sort((a, b) => a.id - b.id);
   if (scope === 'module') return all.filter((c) => T.get(c.topic_id)?.module_id === id);
-  return all;
+  return all.filter((c) => !moduleOfCard(c)?.archived);
 }
 
 function newCard(topicId, term, definition, extra = {}) {
@@ -205,7 +205,7 @@ function topicTextBody(t) {
 function exportModuleData(m) {
   return {
     format: 'quizlet-local', version: 2,
-    module: { name: m.name, description: m.description, term_lang: m.term_lang, def_lang: m.def_lang },
+    module: { name: m.name, description: m.description, term_lang: m.term_lang, def_lang: m.def_lang, ...(m.archived && { archived: true }) },
     topics: topicsOf(m.id).map((t) => ({
       name: t.name,
       blocks: blocksOf(t.id).map((b) => ({ name: b.name })),
@@ -254,7 +254,7 @@ async function importTopicsInto(mod, topicsData, ops, { skipExisting = false } =
 
 async function importOne(d, ops) {
   const f = moduleFields(d.module || {});
-  const mod = { id: nextId('modules'), uid: newUid(), updated: Date.now(), ...f, created_at: nowIso() };
+  const mod = { id: nextId('modules'), uid: newUid(), updated: Date.now(), ...f, archived: d.module?.archived === true, created_at: nowIso() };
   M.set(mod.id, mod); ops.push({ store: 'modules', put: mod });
   const r = await importTopicsInto(mod, d.topics, ops);
   return { moduleId: mod.id, cards: r.cards };
@@ -307,6 +307,13 @@ export const api = wrapAll({
     await save([{ store: 'modules', put: m }]);
     return copy(m);
   },
+  async setModuleArchived(id, archived) {
+    const m = byId(M, id, 'Модуль');
+    const updated = { ...m, archived: archived === true };
+    await save([{ store: 'modules', put: updated }]);
+    M.set(m.id, updated);
+    return copy(updated);
+  },
   async delModule(id) {
     const m = byId(M, id, 'Модуль'), ops = [];
     for (const t of topicsOf(m.id)) {
@@ -338,6 +345,22 @@ export const api = wrapAll({
     const t = byId(T, id, 'Тема');
     t.name = name; await save([{ store: 'topics', put: t }]);
     return copy(t);
+  },
+  async reorderTopics(moduleId, ids) {
+    const topics = topicsOf(byId(M, moduleId, 'Модуль').id);
+    const byTopicId = new Map(topics.map((topic) => [topic.id, topic]));
+    if (ids.length !== topics.length || new Set(ids).size !== topics.length || ids.some((id) => !byTopicId.has(id))) {
+      fail('Список тем изменился. Обновите страницу и попробуйте ещё раз.');
+    }
+    const changed = ids.flatMap((id, index) => {
+      const topic = byTopicId.get(id);
+      const position = index + 1;
+      return topic.position === position ? [] : [{ ...topic, position }];
+    });
+    if (changed.length) {
+      await save(changed.map((topic) => ({ store: 'topics', put: topic })));
+      for (const topic of changed) T.set(topic.id, topic);
+    }
   },
   async delTopic(id) {
     const t = byId(T, id, 'Тема'), ops = [];
@@ -597,6 +620,7 @@ export const api = wrapAll({
     for (const c of C.values()) {
       if (!c.term.toLowerCase().includes(s) && !c.definition.toLowerCase().includes(s)) continue;
       const t = T.get(c.topic_id), m = M.get(t.module_id);
+      if (m.archived) continue;
       rows.push({ id: c.id, term: c.term, definition: c.definition, ipa: c.ipa, image: c.image, topic_id: t.id, topic_name: t.name, module_id: m.id, module_name: m.name, _o: [m.name, t.position, c.id] });
     }
     rows.sort((a, b) => a._o[0].localeCompare(b._o[0], 'ru') || a._o[1] - b._o[1] || a._o[2] - b._o[2]);
@@ -667,7 +691,7 @@ export const bridge = {
   snapshot() {
     const mu = (id) => M.get(id)?.uid, tu = (id) => T.get(id)?.uid;
     return {
-      modules: [...M.values()].map((m) => ({ uid: m.uid, updated: m.updated, name: m.name, description: m.description || '', term_lang: m.term_lang, def_lang: m.def_lang, created_at: m.created_at })),
+      modules: [...M.values()].map((m) => ({ uid: m.uid, updated: m.updated, name: m.name, description: m.description || '', term_lang: m.term_lang, def_lang: m.def_lang, ...(m.archived != null && { archived: m.archived }), created_at: m.created_at })),
       topics: [...T.values()].filter((t) => mu(t.module_id)).map((t) => ({ uid: t.uid, updated: t.updated, module_uid: mu(t.module_id), name: t.name, position: t.position, created_at: t.created_at })),
       blocks: [...B.values()].filter((b) => tu(b.topic_id)).map((b) => ({ uid: b.uid, updated: b.updated, topic_uid: tu(b.topic_id), name: b.name, position: b.position, created_at: b.created_at })),
       cards: [...C.values()].filter((c) => tu(c.topic_id)).map((c) => ({
@@ -701,7 +725,7 @@ export const bridge = {
       let l = Lm.get(m.uid);
       if (l && !(m.updated > l.updated)) continue;
       if (!l) { l = { id: nextId('modules'), uid: m.uid }; M.set(l.id, l); Lm.set(l.uid, l); stat.created++; } else stat.updated++;
-      Object.assign(l, { updated: m.updated, name: m.name, description: m.description || '', term_lang: m.term_lang, def_lang: m.def_lang, created_at: m.created_at });
+      Object.assign(l, { updated: m.updated, name: m.name, description: m.description || '', term_lang: m.term_lang, def_lang: m.def_lang, archived: m.archived, created_at: m.created_at });
       ops.push({ store: 'modules', put: l });
     }
     for (const t of merged.topics) {

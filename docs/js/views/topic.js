@@ -255,24 +255,36 @@ export async function renderTopic({ main, id }) {
   function updateBulk() {
     clear(bulkHolder);
     if (!selecting || !selected.size) return;
-    const target = h('select', { 'aria-label': 'Куда переместить' },
+    const unassigned = blockFilter === 'none';
+    const target = unassigned ? null : h('select', { 'aria-label': 'Куда переместить' },
       h('option', { value: '' }, 'Без блока'),
       info.blocks.map((b) => h('option', { value: String(b.id) }, b.name)),
       h('option', { value: '__new' }, '+ Новый блок…'));
+    async function moveSelected(to) {
+      try {
+        if (to === '__new') {
+          const block = await newBlock();
+          if (!block) return;
+          to = block.id;
+        }
+        const result = await api.moveCards([...selected], to ? Number(to) : null);
+        toast(`Перенесено карточек: ${result.moved}`, 'success');
+        selecting = false; selected.clear();
+        await reload();
+      } catch (err) { toast(err.message, 'error'); }
+    }
+    const chooseBlock = () => modal('Добавить в блок', (close) => h('div', { class: 'stack' },
+      info.blocks.map((block) => h('button', { class: 'btn block-choice', onClick: () => {
+        close(); moveSelected(block.id);
+      } }, block.name)),
+      h('button', { class: 'btn', onClick: () => { close(); moveSelected('__new'); } }, '+ Новый блок'),
+      h('button', { class: 'btn', onClick: close }, 'Отмена')));
     bulkHolder.append(h('div', { class: 'bulk-bar floating', role: 'toolbar', 'aria-label': 'Действия с выбранными карточками' },
       h('b', null, `Выбрано: ${selected.size}`),
       selected.size < lastShown.length ? h('button', { class: 'btn small', onClick: () => { lastShown.forEach((c) => selected.add(c.id)); setSelecting(true); } }, 'Выбрать все') : null,
-      h('span', { class: 'muted small' }, 'В блок:'), target,
-      h('button', { class: 'btn small primary', onClick: async () => {
-        let to = target.value;
-        if (to === '__new') { const b = await newBlock(); if (!b) return; to = String(b.id); }
-        try {
-          const r = await api.moveCards([...selected], to ? Number(to) : null);
-          toast(`Перенесено карточек: ${r.moved}`, 'success');
-          selecting = false; selected.clear();
-          await reload();
-        } catch (e) { toast(e.message, 'error'); }
-      } }, 'Переместить'),
+      unassigned ? null : h('span', { class: 'muted small' }, 'В блок:'), target,
+      h('button', { class: 'btn small primary', onClick: unassigned ? chooseBlock : () => moveSelected(target.value) },
+        unassigned ? 'Добавить в блок' : 'Переместить'),
       h('button', { class: 'btn small danger-ghost', onClick: async () => {
         if (!(await confirmDialog(`Удалить выбранные карточки (${selected.size})? Это нельзя отменить.`))) return;
         try {

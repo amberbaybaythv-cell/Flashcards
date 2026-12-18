@@ -6,7 +6,7 @@ import { cardsWord } from '../ui.js';
 import { statsSection } from './stats.js';
 
 export async function renderHome({ main }) {
-  const modules = state.tree.modules;
+  const modules = state.tree.modules.filter((m) => !m.archived);
   const totalDue = modules.reduce((a, m) => a + m.due, 0);
   const totalCards = modules.reduce((a, m) => a + m.total, 0);
 

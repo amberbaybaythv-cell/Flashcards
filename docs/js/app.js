@@ -13,6 +13,7 @@ import { openImportModule, openImportTopics } from './views/importer.js';
 
 export const state = { tree: { modules: [] }, config: {} };
 let cleanup = null;
+let sidebarScroll = 0;
 
 /* ---------- Тема ---------- */
 function applyTheme(t) { document.documentElement.dataset.theme = t; }
@@ -55,7 +56,9 @@ export async function render(opts = {}) {
   // каждая перерисовка пишет в свой контейнер: если её опередит новая, старая пишет в отсоединённый элемент и ничего не задваивает
   const main = h('div', { class: 'view' });
   clear($('#main')).append(main);
-  document.body.classList.remove('menu-open');
+  if (!opts?.keepMenu) document.body.classList.remove('menu-open');
+  const wasStudying = document.body.classList.contains('studying');
+  rememberSidebarScroll();
   document.body.classList.toggle('studying', parts[0] === 'study');
   try {
     const ctx = { main, query, id: Number(parts[1]) };
@@ -73,13 +76,71 @@ export async function render(opts = {}) {
   } catch (e) {
     clear(main).append(h('div', { class: 'empty' }, h('h2', null, 'Что-то пошло не так'), h('p', { class: 'muted' }, e.message)));
   }
-  renderSidebar();
+  renderSidebar(wasStudying ? sidebarScroll : null);
   if (!keepScroll) { main.scrollTop = 0; window.scrollTo(0, 0); }
 }
 
 /* ---------- Боковая панель ---------- */
 const expanded = new Set(store.get('expanded', []));
 const saveExpanded = () => store.set('expanded', [...expanded]);
+
+export async function toggleModuleArchive(m) {
+  const archived = !m.archived;
+  const okLabel = archived ? 'Добавить в архив' : 'Убрать из архива';
+  if (!(await confirmDialog(`«${m.name}»`, { okLabel, danger: false }))) return;
+  try {
+    await api.setModuleArchived(m.id, archived);
+    await refreshTree();
+    if ([undefined, 'm', 'search'].includes(parseHash().parts[0])) {
+      await render({ keepScroll: true, keepMenu: true });
+    }
+    toast(archived ? 'Модуль добавлен в архив' : 'Модуль убран из архива', 'success');
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function moduleLink(m) {
+  const link = h('a', { href: `#/m/${m.id}`, class: 'tree-link', draggable: 'false' }, m.name);
+  let timer, pendingOpen, start, held = false;
+  const open = () => {
+    clearTimeout(pendingOpen);
+    toggleModuleArchive(m);
+  };
+  const cancel = () => clearTimeout(timer);
+  link.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    clearTimeout(pendingOpen);
+    held = false;
+    start = e;
+    timer = setTimeout(() => {
+      held = true;
+      navigator.vibrate?.(15);
+    }, 450);
+  });
+  link.addEventListener('pointermove', (e) => {
+    if (start?.pointerId === e.pointerId && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 10) {
+      cancel();
+      held = false;
+    }
+  });
+  for (const event of ['pointerleave', 'pointercancel']) link.addEventListener(event, cancel);
+  link.addEventListener('pointerup', (e) => {
+    if (start?.pointerId !== e.pointerId) return;
+    cancel();
+    // Обычно после pointerup приходит click. Некоторые браузеры подавляют его при удержании.
+    if (held) pendingOpen = setTimeout(open, 400);
+  });
+  link.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (e.pointerType !== 'touch' && e.button === 2) open();
+  });
+  link.addEventListener('click', (e) => {
+    if (!held || !e.detail) return;
+    e.preventDefault();
+    held = false;
+    open();
+  });
+  return link;
+}
 
 export function openModuleForm(m) {
   modal(m ? 'Настройки модуля' : 'Новый модуль', (close) => {
@@ -158,12 +219,20 @@ window.addEventListener('data-synced', async () => {
   if (parts[0] === 'study' || parts[0] === 'connect') return;
   const el = document.activeElement;
   const typing = el && $('#main').contains(el) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
-  if (typing || $('#modals .backdrop')) { toast('С другого устройства пришли обновления: они появятся после обновления страницы', 'info'); return; }
-  render({ keepScroll: true });
+  if (typing || $('#modals .backdrop') || $('.topic-list.reordering')) { toast('С другого устройства пришли обновления: они появятся после обновления страницы', 'info'); return; }
+  render({ keepScroll: true, keepMenu: true });
 });
 
-function renderSidebar() {
-  const sb = clear($('#sidebar'));
+function rememberSidebarScroll() {
+  const tree = $('#sidebar .tree');
+  if (tree?.clientHeight) sidebarScroll = tree.scrollTop;
+}
+
+let lastActiveModule = null;
+function renderSidebar(restoreScroll = null) {
+  const sb = $('#sidebar');
+  if (restoreScroll == null) rememberSidebarScroll();
+  clear(sb);
   const { parts } = parseHash();
   const search = h('input', { type: 'search', placeholder: 'Поиск по карточкам…', 'aria-label': 'Поиск', value: parts[0] === 'search' ? parseHash().query.q || '' : '' });
   let timer;
@@ -178,16 +247,19 @@ function renderSidebar() {
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const q = search.value.trim(); if (q) go(`#/search?q=${encodeURIComponent(q)}`); } });
 
   const activeMod = parts[0] === 'm' ? Number(parts[1]) : parts[0] === 't' ? state.tree.modules.find((m) => m.topics.some((t) => t.id === Number(parts[1])))?.id : null;
-  if (activeMod) expanded.add(activeMod);
+  if (activeMod && activeMod !== lastActiveModule) expanded.add(activeMod);
+  lastActiveModule = activeMod;
 
   const tree = h('nav', { class: 'tree', 'aria-label': 'Модули и темы' });
-  if (!state.tree.modules.length) tree.append(h('p', { class: 'muted small pad' }, 'Пока нет модулей. Создайте первый.'));
-  for (const m of state.tree.modules) {
+  const active = state.tree.modules.filter((m) => !m.archived);
+  const archived = state.tree.modules.filter((m) => m.archived);
+  if (!active.length && !archived.length) tree.append(h('p', { class: 'muted small pad' }, 'Пока нет модулей. Создайте первый.'));
+  for (const m of active) {
     const open = expanded.has(m.id);
     const toggle = h('button', { class: 'tree-toggle' + (open ? ' open' : ''), 'aria-label': open ? 'Свернуть' : 'Развернуть', 'aria-expanded': String(open), onClick: () => { open ? expanded.delete(m.id) : expanded.add(m.id); saveExpanded(); renderSidebar(); } }, '▸');
     tree.append(h('div', { class: 'tree-row module' + (parts[0] === 'm' && Number(parts[1]) === m.id ? ' active' : '') },
       toggle,
-      h('a', { href: `#/m/${m.id}`, class: 'tree-link' }, m.name),
+      moduleLink(m),
       m.due ? h('span', { class: 'badge', title: 'К повторению сегодня' }, m.due) : null));
     if (open) {
       for (const t of m.topics) {
@@ -198,6 +270,15 @@ function renderSidebar() {
       tree.append(h('button', { class: 'tree-add', onClick: () => openTopicForm(m.id) }, '+ Тема'));
     }
   }
+
+  const archive = h('details', { class: 'tree-archive', open: store.get('archiveOpen', false) },
+    h('summary', null, 'Архив', h('span', { class: 'count' }, archived.length)),
+    archived.length ? archived.map((m) => h('div', { class: 'tree-row module' }, moduleLink(m))) :
+      h('p', { class: 'muted small pad' }, 'Архив пуст'));
+  archive.addEventListener('toggle', () => {
+    if (archive.isConnected) store.set('archiveOpen', archive.open);
+  });
+  tree.append(archive);
 
   sb.append(
     h('a', { href: '#/', class: 'brand' }, h('span', { class: 'logo' }, '▤'), 'Карточки'),
@@ -212,6 +293,7 @@ function renderSidebar() {
           const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
           applyTheme(t); store.set('theme', t);
         } }, h('span', { class: 'emoji' }, '🌓')))));
+  tree.scrollTop = restoreScroll ?? sidebarScroll;
 }
 
 /* ---------- Очередь фоновых задач (IPA / картинки) ---------- */

@@ -1,7 +1,7 @@
 // Офлайн-режим: все файлы приложения кешируются при первой загрузке.
 // Список файлов и версия обновляются командой `npm run build:sw`.
 /* BUILD:START */
-const VERSION = 'ce0c22d378';
+const VERSION = 'b3f8cb0c81';
 const FILES = [
   "./",
   "./css/fonts.css",
@@ -33,6 +33,7 @@ const FILES = [
   "./js/lib/stock.js",
   "./js/lib/study-ui.js",
   "./js/lib/sync-merge.js",
+  "./js/lib/topic-order.js",
   "./js/modes/cards.js",
   "./js/modes/match.js",
   "./js/modes/test.js",
